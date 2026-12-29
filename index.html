@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>2d6 Interval Roller</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --accent: #3b82f6; --danger: #ef4444; --text: #f8fafc; --muted: #94a3b8; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, sans-serif;
+      background: var(--bg); color: var(--text);
+      margin: 0; padding: 16px;
+      display: flex; justify-content: center;
+    }
+    .app { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border-radius: 16px; padding: 16px; text-align: center; }
+    .dice-row { display: flex; justify-content: center; align-items: center; gap: 16px; margin: 4px 0; }
+    .die { font-size: 4rem; line-height: 1; }
+    .sum { font-size: 3.5rem; font-weight: 800; color: var(--accent); margin-left: 6px; }
+    .timer { font-size: 0.9rem; color: var(--muted); min-height: 1.2em; }
+    .controls { display: flex; gap: 8px; margin-bottom: 12px; }
+    .interval-btn {
+      flex: 1; padding: 10px 4px; border: 1px solid #334155;
+      background: #0f172a; color: var(--text); border-radius: 10px; font-weight: 600;
+    }
+    .interval-btn.active { background: var(--accent); border-color: var(--accent); }
+    .action-row { display: flex; gap: 8px; }
+    button.primary, button.secondary {
+      flex: 1; padding: 12px; border: 0; border-radius: 10px; font-size: 1rem; font-weight: 700; color: #fff;
+    }
+    button.primary { background: var(--accent); }
+    button.primary.running { background: var(--danger); }
+    button.secondary { background: #334155; flex: 0.6; }
+    .label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 8px; }
+    .recent-list { display: flex; justify-content: center; gap: 12px; font-size: 1rem; font-weight: 600; min-height: 1.5em; }
+    .hist { display: flex; align-items: flex-end; justify-content: space-between; height: 110px; gap: 4px; padding-top: 12px; }
+    .bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; }
+    .bar-count { font-size: 0.65rem; color: var(--muted); margin-bottom: 2px; }
+    .bar { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; transition: height 0.2s; }
+    .bar-lbl { font-size: 0.7rem; color: var(--text); margin-top: 4px; }
+    .meta { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 0.8rem; color: var(--muted); }
+    .link-btn { background: none; border: 0; color: #60a5fa; padding: 0; font-size: 0.8rem; text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <div class="dice-row">
+        <span id="d1" class="die">⚀</span>
+        <span id="d2" class="die">⚀</span>
+        <span id="sum" class="sum">—</span>
+      </div>
+      <div id="timer" class="timer">Paused</div>
+    </div>
+
+    <div class="card">
+      <div class="label">Interval</div>
+      <div class="controls">
+        <button class="interval-btn active" data-sec="30">30s</button>
+        <button class="interval-btn" data-sec="60">1 min</button>
+        <button class="interval-btn" data-sec="120">2 min</button>
+      </div>
+      <div class="action-row">
+        <button id="toggleBtn" class="primary">Start</button>
+        <button id="rollNowBtn" class="secondary">Roll Now</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Last 3 Rolls</div>
+      <div id="recent" class="recent-list">—</div>
+    </div>
+
+    <div class="card">
+      <div class="label">Session Histogram (2–12)</div>
+      <div id="hist" class="hist"></div>
+      <div class="meta">
+        <span id="totalRolls">Total rolls: 0</span>
+        <button id="resetBtn" class="link-btn">Reset session</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const faces = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+    let intervalSec = 30;
+    let remainingSec = 30;
+    let timerId = null;
+    let recent = [];
+    let counts = Array(13).fill(0); // indices 2..12 used
+    let total = 0;
+
+    const d1El = document.getElementById('d1');
+    const d2El = document.getElementById('d2');
+    const sumEl = document.getElementById('sum');
+    const timerEl = document.getElementById('timer');
+    const toggleBtn = document.getElementById('toggleBtn');
+    const recentEl = document.getElementById('recent');
+    const histEl = document.getElementById('hist');
+    const totalEl = document.getElementById('totalRolls');
+
+    function speak(text) {
+      if (!('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1;
+      window.speechSynthesis.speak(u);
+    }
+
+    function renderHistogram() {
+      const maxCount = Math.max(1, ...counts.slice(2));
+      histEl.innerHTML = '';
+      for (let s = 2; s <= 12; s++) {
+        const c = counts[s];
+        const pct = Math.round((c / maxCount) * 70);
+        const wrap = document.createElement('div');
+        wrap.className = 'bar-wrap';
+        wrap.innerHTML = `
+          <div class="bar-count">${c || ''}</div>
+          <div class="bar" style="height:${pct}px; opacity:${c ? 1 : 0.25}"></div>
+          <div class="bar-lbl">${s}</div>
+        `;
+        histEl.appendChild(wrap);
+      }
+      totalEl.textContent = `Total rolls: ${total}`;
+    }
+
+    function rollDice() {
+      const a = Math.floor(Math.random() * 6) + 1;
+      const b = Math.floor(Math.random() * 6) + 1;
+      const s = a + b;
+
+      d1El.textContent = faces[a - 1];
+      d2El.textContent = faces[b - 1];
+      sumEl.textContent = s;
+
+      recent.unshift(`${s} (${a}+${b})`);
+      if (recent.length > 3) recent.pop();
+      recentEl.textContent = recent.join('  •  ');
+
+      counts[s]++;
+      total++;
+      renderHistogram();
+      speak(String(s));
+    }
+
+    function updateTimerText() {
+      timerEl.textContent = timerId ? `Next roll in ${remainingSec}s` : 'Paused';
+    }
+
+    function startTimer() {
+      if (timerId) return;
+      remainingSec = intervalSec;
+      rollDice();
+      toggleBtn.textContent = 'Stop';
+      toggleBtn.classList.add('running');
+      updateTimerText();
+
+      timerId = setInterval(() => {
+        remainingSec--;
+        if (remainingSec <= 0) {
+          rollDice();
+          remainingSec = intervalSec;
+        }
+        updateTimerText();
+      }, 1000);
+    }
+
+    function stopTimer() {
+      clearInterval(timerId);
+      timerId = null;
+      toggleBtn.textContent = 'Start';
+      toggleBtn.classList.remove('running');
+      updateTimerText();
+    }
+
+    document.querySelectorAll('.interval-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.interval-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        intervalSec = Number(btn.dataset.sec);
+        remainingSec = intervalSec;
+        updateTimerText();
+      });
+    });
+
+    toggleBtn.addEventListener('click', () => (timerId ? stopTimer() : startTimer()));
+    document.getElementById('rollNowBtn').addEventListener('click', () => {
+      rollDice();
+      if (timerId) remainingSec = intervalSec;
+      updateTimerText();
+    });
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      recent = [];
+      counts = Array(13).fill(0);
+      total = 0;
+      sumEl.textContent = '—';
+      recentEl.textContent = '—';
+      renderHistogram();
+    });
+
+    renderHistogram();
+  </script>
+</body>
+</html>
