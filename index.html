@@ -27,11 +27,12 @@
     .interval-btn.active { background: var(--accent); border-color: var(--accent); }
     .action-row { display: flex; gap: 8px; }
     button.primary, button.secondary {
-      flex: 1; padding: 12px; border: 0; border-radius: 10px; font-size: 1rem; font-weight: 700; color: #fff;
+      flex: 1; padding: 12px 8px; border: 0; border-radius: 10px; font-size: 0.95rem; font-weight: 700; color: #fff;
     }
     button.primary { background: var(--accent); }
     button.primary.running { background: var(--danger); }
-    button.secondary { background: #334155; flex: 0.6; }
+    button.secondary { background: #334155; flex: 0.7; }
+    button.secondary.muted { background: #1e293b; border: 1px solid #475569; color: var(--muted); }
     .label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 8px; }
     .recent-list { display: flex; justify-content: center; gap: 12px; font-size: 1rem; font-weight: 600; min-height: 1.5em; }
     .hist { display: flex; align-items: flex-end; justify-content: space-between; height: 110px; gap: 4px; padding-top: 12px; }
@@ -64,6 +65,7 @@
       <div class="action-row">
         <button id="toggleBtn" class="primary">Start</button>
         <button id="rollNowBtn" class="secondary">Roll Now</button>
+        <button id="soundBtn" class="secondary">🔊 On</button>
       </div>
     </div>
 
@@ -87,8 +89,9 @@
     let intervalSec = 30;
     let remainingSec = 30;
     let timerId = null;
+    let soundOn = true;
     let recent = [];
-    let counts = Array(13).fill(0); // indices 2..12 used
+    let counts = Array(13).fill(0);
     let total = 0;
 
     const d1El = document.getElementById('d1');
@@ -96,12 +99,13 @@
     const sumEl = document.getElementById('sum');
     const timerEl = document.getElementById('timer');
     const toggleBtn = document.getElementById('toggleBtn');
+    const soundBtn = document.getElementById('soundBtn');
     const recentEl = document.getElementById('recent');
     const histEl = document.getElementById('hist');
     const totalEl = document.getElementById('totalRolls');
 
     function speak(text) {
-      if (!('speechSynthesis' in window)) return;
+      if (!soundOn || !('speechSynthesis' in window)) return;
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.rate = 1;
@@ -190,6 +194,13 @@
       rollDice();
       if (timerId) remainingSec = intervalSec;
       updateTimerText();
+    });
+
+    soundBtn.addEventListener('click', () => {
+      soundOn = !soundOn;
+      soundBtn.textContent = soundOn ? '🔊 On' : '🔇 Off';
+      soundBtn.classList.toggle('muted', !soundOn);
+      if (!soundOn && 'speechSynthesis' in window) window.speechSynthesis.cancel();
     });
 
     document.getElementById('resetBtn').addEventListener('click', () => {
